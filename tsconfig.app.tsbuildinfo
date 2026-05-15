@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/joinroom.tsx","./src/components/plannedabsenceseditor.tsx","./src/components/roomentry.tsx","./src/components/roomview.tsx","./src/lib/rooms.ts","./src/lib/storage.ts","./src/lib/supabase.ts","./src/lib/types.ts"],"version":"5.9.3"}
