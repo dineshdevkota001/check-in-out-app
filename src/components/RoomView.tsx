@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { format, parseISO } from "date-fns";
 import { supabase } from "../lib/supabase";
-import { clearIdentity, type Identity } from "../lib/storage";
+import { clearIdentity, saveIdentity, type Identity } from "../lib/storage";
 import {
   STATUS_EMOJI,
   STATUS_LABEL,
@@ -15,6 +15,7 @@ import PlannedAbsencesEditor from "./PlannedAbsencesEditor";
 interface Props {
   room: Room;
   identity: Identity;
+  onIdentityChange: (identity: Identity) => void;
   onLeave: () => void;
 }
 
@@ -22,13 +23,25 @@ function todayISO() {
   return format(new Date(), "yyyy-MM-dd");
 }
 
-export default function RoomView({ room, identity, onLeave }: Props) {
+const USERNAME_RE = /^[a-z0-9_-]{2,24}$/;
+
+export default function RoomView({
+  room,
+  identity,
+  onIdentityChange,
+  onLeave,
+}: Props) {
   const [members, setMembers] = useState<Member[]>([]);
   const [planned, setPlanned] = useState<PlannedStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [showPlanner, setShowPlanner] = useState(false);
   const [editingDescription, setEditingDescription] = useState(false);
   const [draftDescription, setDraftDescription] = useState("");
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileDraftName, setProfileDraftName] = useState("");
+  const [profileDraftUsername, setProfileDraftUsername] = useState("");
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileErr, setProfileErr] = useState<string | null>(null);
 
   const me = members.find((m) => m.id === identity.memberId) ?? null;
 
@@ -165,6 +178,67 @@ export default function RoomView({ room, identity, onLeave }: Props) {
     if (error) console.error(error);
   }
 
+  function openProfileEditor() {
+    if (!me) return;
+    setProfileDraftName(me.display_name);
+    setProfileDraftUsername(me.username);
+    setProfileErr(null);
+    setEditingProfile(true);
+  }
+
+  async function saveProfile() {
+    if (!me) return;
+    const newName = profileDraftName.trim();
+    const newUsername = profileDraftUsername.trim().toLowerCase();
+    if (!newName) {
+      setProfileErr("Name can't be empty.");
+      return;
+    }
+    if (!USERNAME_RE.test(newUsername)) {
+      setProfileErr(
+        "Username must be 2–24 chars: lowercase letters, numbers, dash or underscore.",
+      );
+      return;
+    }
+    if (newName === me.display_name && newUsername === me.username) {
+      setEditingProfile(false);
+      return;
+    }
+
+    setProfileBusy(true);
+    setProfileErr(null);
+    const update: Partial<Member> = {
+      display_name: newName,
+      username: newUsername,
+      updated_at: new Date().toISOString(),
+    };
+    const { data, error } = await supabase
+      .from("members")
+      .update(update)
+      .eq("id", me.id)
+      .select()
+      .single();
+    setProfileBusy(false);
+    if (error) {
+      if (error.code === "23505") {
+        setProfileErr("That username is already taken in this room.");
+      } else {
+        setProfileErr(error.message);
+      }
+      return;
+    }
+    const updated = data as Member;
+    setMembers((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+    const nextIdentity: Identity = {
+      ...identity,
+      username: updated.username,
+      displayName: updated.display_name,
+    };
+    saveIdentity(nextIdentity);
+    onIdentityChange(nextIdentity);
+    setEditingProfile(false);
+  }
+
   // "Sign out" on this device — keeps the member in the room so the
   // same username can log back in from any device.
   function signOut() {
@@ -277,13 +351,79 @@ export default function RoomView({ room, identity, onLeave }: Props) {
         </div>
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-lg font-semibold">{me.display_name}</div>
+            <div className="flex items-center gap-2">
+              <div className="text-lg font-semibold">{me.display_name}</div>
+              {!editingProfile && (
+                <button
+                  onClick={openProfileEditor}
+                  className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                  title="Edit your name and username"
+                >
+                  Edit
+                </button>
+              )}
+            </div>
             <div className="font-mono text-xs text-slate-400">
               @{me.username}
             </div>
           </div>
           <StatusPill status={me.status} />
         </div>
+
+        {editingProfile && (
+          <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div className="text-xs font-medium uppercase tracking-wider text-slate-500">
+              Edit profile
+            </div>
+            <label className="block">
+              <div className="mb-1 text-xs font-medium text-slate-600">
+                Display name
+              </div>
+              <input
+                value={profileDraftName}
+                onChange={(e) => setProfileDraftName(e.target.value)}
+                placeholder="Your name"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+              />
+            </label>
+            <label className="block">
+              <div className="mb-1 text-xs font-medium text-slate-600">
+                Username
+              </div>
+              <input
+                value={profileDraftUsername}
+                onChange={(e) =>
+                  setProfileDraftUsername(e.target.value.toLowerCase())
+                }
+                placeholder="username"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm focus:border-slate-900 focus:outline-none"
+              />
+              <div className="mt-1 text-[11px] text-slate-400">
+                Used to log back in from another device. Must be unique within
+                this room.
+              </div>
+            </label>
+            {profileErr && (
+              <div className="text-xs text-rose-600">{profileErr}</div>
+            )}
+            <div className="flex gap-2">
+              <button
+                onClick={saveProfile}
+                disabled={profileBusy}
+                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+              >
+                {profileBusy ? "Saving…" : "Save"}
+              </button>
+              <button
+                onClick={() => setEditingProfile(false)}
+                disabled={profileBusy}
+                className="rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="mt-4 grid grid-cols-3 gap-2">
           {(["in", "out", "away"] as MemberStatus[]).map((s) => {

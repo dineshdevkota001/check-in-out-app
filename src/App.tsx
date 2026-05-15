@@ -86,6 +86,9 @@ export default function App() {
         <RoomView
           room={stage.room}
           identity={stage.identity}
+          onIdentityChange={(identity) =>
+            setStage({ kind: "in-room", room: stage.room, identity })
+          }
           onLeave={() => {
             setLastRoom(null);
             setStage({ kind: "pick-room" });
