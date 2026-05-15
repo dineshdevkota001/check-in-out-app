@@ -52,8 +52,8 @@ export default function RoomView({ room, identity, onLeave }: Props) {
       // strip the joined members.room_id field
       setPlanned(
         (plannedRes.data as Array<PlannedStatus & { members?: unknown }>).map(
-          ({ members: _m, ...rest }) => rest as PlannedStatus
-        )
+          ({ members: _m, ...rest }) => rest as PlannedStatus,
+        ),
       );
     }
     setLoading(false);
@@ -92,7 +92,7 @@ export default function RoomView({ room, identity, onLeave }: Props) {
             }
             return prev;
           });
-        }
+        },
       )
       .on(
         "postgres_changes",
@@ -101,7 +101,7 @@ export default function RoomView({ room, identity, onLeave }: Props) {
           // We can't filter by room on the server (no FK column), so
           // we filter here against the members we know about.
           const memberIds = new Set(
-            members.length ? members.map((m) => m.id) : [identity.memberId]
+            members.length ? members.map((m) => m.id) : [identity.memberId],
           );
           const row = (payload.new ?? payload.old) as PlannedStatus;
           if (!memberIds.has(row.member_id)) {
@@ -125,7 +125,7 @@ export default function RoomView({ room, identity, onLeave }: Props) {
             }
             return prev;
           });
-        }
+        },
       )
       .subscribe();
 
@@ -135,7 +135,10 @@ export default function RoomView({ room, identity, onLeave }: Props) {
   }, [room.id, identity.memberId, loadAll, members]);
 
   // ---- mutations ------------------------------------------------------
-  async function setMyStatus(status: MemberStatus, description?: string | null) {
+  async function setMyStatus(
+    status: MemberStatus,
+    description?: string | null,
+  ) {
     if (!me) return;
     // Optimistic
     setMembers((prev) =>
@@ -147,20 +150,36 @@ export default function RoomView({ room, identity, onLeave }: Props) {
               status_description: description ?? null,
               updated_at: new Date().toISOString(),
             }
-          : m
-      )
+          : m,
+      ),
     );
     const update: Partial<Member> = {
       status,
       status_description: description ?? null,
       updated_at: new Date().toISOString(),
     };
-    const { error } = await supabase.from("members").update(update).eq("id", me.id);
+    const { error } = await supabase
+      .from("members")
+      .update(update)
+      .eq("id", me.id);
     if (error) console.error(error);
   }
 
-  async function leaveRoom() {
-    if (!confirm("Leave this room? Your member entry will be removed.")) return;
+  // "Sign out" on this device — keeps the member in the room so the
+  // same username can log back in from any device.
+  function signOut() {
+    if (!confirm("Sign out of this room on this device?")) return;
+    clearIdentity(room.code);
+    onLeave();
+  }
+
+  async function deleteMe() {
+    if (
+      !confirm(
+        "Permanently remove your member from this room? This affects every device using this username.",
+      )
+    )
+      return;
     if (me) await supabase.from("members").delete().eq("id", me.id);
     clearIdentity(room.code);
     onLeave();
@@ -172,7 +191,7 @@ export default function RoomView({ room, identity, onLeave }: Props) {
     return [...members].sort(
       (a, b) =>
         order[a.status] - order[b.status] ||
-        a.display_name.localeCompare(b.display_name)
+        a.display_name.localeCompare(b.display_name),
     );
   }, [members]);
 
@@ -184,7 +203,7 @@ export default function RoomView({ room, identity, onLeave }: Props) {
 
   const myPlanned = useMemo(
     () => planned.filter((p) => p.member_id === identity.memberId),
-    [planned, identity.memberId]
+    [planned, identity.memberId],
   );
 
   const plannedByMember = useMemo(() => {
@@ -235,13 +254,16 @@ export default function RoomView({ room, identity, onLeave }: Props) {
           <div className="font-mono text-xl font-semibold tracking-widest">
             {room.code}
           </div>
-          {room.name && <div className="text-sm text-slate-500">{room.name}</div>}
+          {room.name && (
+            <div className="text-sm text-slate-500">{room.name}</div>
+          )}
         </div>
         <button
-          onClick={leaveRoom}
+          onClick={signOut}
           className="rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+          title="Sign out on this device. Your member stays in the room and can log in from elsewhere."
         >
-          Leave
+          Sign out
         </button>
       </header>
 
@@ -256,7 +278,9 @@ export default function RoomView({ room, identity, onLeave }: Props) {
         <div className="flex items-center justify-between">
           <div>
             <div className="text-lg font-semibold">{me.display_name}</div>
-            <div className="font-mono text-xs text-slate-400">@{me.username}</div>
+            <div className="font-mono text-xs text-slate-400">
+              @{me.username}
+            </div>
           </div>
           <StatusPill status={me.status} />
         </div>
@@ -304,7 +328,10 @@ export default function RoomView({ room, identity, onLeave }: Props) {
                 <div className="flex gap-2">
                   <button
                     onClick={async () => {
-                      await setMyStatus("away", draftDescription.trim() || null);
+                      await setMyStatus(
+                        "away",
+                        draftDescription.trim() || null,
+                      );
                       setEditingDescription(false);
                     }}
                     className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white"
@@ -358,6 +385,13 @@ export default function RoomView({ room, identity, onLeave }: Props) {
             />
           </div>
         )}
+
+        <button
+          onClick={deleteMe}
+          className="mt-4 w-full rounded-lg px-3 py-2 text-xs text-rose-600 hover:bg-rose-50"
+        >
+          Remove me from this room
+        </button>
       </section>
 
       {/* ---- everyone else ---- */}
@@ -445,7 +479,7 @@ function StatusPill({ status }: { status: MemberStatus }) {
 }
 
 function DoorBanner({ counts }: { counts: Record<MemberStatus, number> }) {
-  const everyoneAccountedFor = counts.in === 0 && (counts.out + counts.away) > 0;
+  const everyoneAccountedFor = counts.in === 0 && counts.out + counts.away > 0;
   const someoneOut = counts.out > 0;
 
   let tone = "bg-emerald-50 border-emerald-200 text-emerald-900";

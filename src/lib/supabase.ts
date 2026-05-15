@@ -14,5 +14,5 @@ export const supabase = createClient(
   anonKey ?? "placeholder-anon-key",
   {
     realtime: { params: { eventsPerSecond: 10 } },
-  }
+  },
 );
